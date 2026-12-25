@@ -1,0 +1,11 @@
+{
+  "name": "prescription-reader",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Read a handwritten prescription and say what it says - or say that it cannot be read",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "dev": "node src/server.js"
+  }
+}
