@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Read my prescription</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; font-family: ui-sans-serif, system-ui, sans-serif; background: #0d1017; color: #e9eefb; }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: -.4px; }
+  p.lede { color: #9aa8c7; margin: 0 0 24px; line-height: 1.5; }
+  .drop { border: 1px dashed #33405e; border-radius: 16px; padding: 22px; background: #121724; }
+  input[type=file] { color: #cdd8ef; }
+  button { margin-top: 14px; border: 0; border-radius: 999px; padding: 12px 22px; font-size: 15px; font-weight: 600; background: #5b7cfa; color: #fff; cursor: pointer; }
+  button[disabled] { opacity: .5; cursor: default; }
+  img.preview { display: block; max-width: 100%; border-radius: 12px; margin-top: 16px; }
+  section { margin-top: 28px; }
+  h2 { font-size: 18px; margin: 0 0 10px; }
+  .card { border: 1px solid #26324a; border-radius: 14px; padding: 14px 16px; margin-bottom: 10px; background: #111725; }
+  .card b { font-size: 17px; }
+  .card .meta { color: #9aa8c7; font-size: 14px; margin-top: 4px; }
+  .ask { border-color: #6b4a1f; background: #1c1710; }
+  .ask .meta { color: #d9a95f; }
+  .note { color: #8d9ab8; font-size: 13px; margin-top: 26px; line-height: 1.55; }
+  .err { color: #ff9b9b; margin-top: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Read my prescription</h1>
+  <p class="lede">Photograph the prescription and this page reads back what is written: each medicine, its strength, how often and for how long. Anything it cannot read clearly is listed separately for the pharmacist. It never guesses a medicine, and it is not medical advice.</p>
+
+  <div class="drop">
+    <input type="file" id="file" accept="image/*" capture="environment" />
+    <button id="go" disabled>Read it</button>
+    <img class="preview" id="preview" alt="" hidden />
+    <div class="err" id="err"></div>
+  </div>
+
+  <section id="out" hidden>
+    <h2 id="summary"></h2>
+    <div id="shown"></div>
+    <h2 id="askHead" hidden>Ask the pharmacist about these</h2>
+    <div id="ask"></div>
+  </section>
+
+  <p class="note">This page tells you what the handwriting says. It does not tell you what to take, and it is not a substitute for the pharmacist or the doctor. If a line is not listed above, it was not read confidently - show the paper itself.</p>
+</main>
+<script type="module">
+const fileEl = document.getElementById('file');
+const goEl = document.getElementById('go');
+const preview = document.getElementById('preview');
+const errEl = document.getElementById('err');
+const out = document.getElementById('out');
+const summaryEl = document.getElementById('summary');
+const shownEl = document.getElementById('shown');
+const askEl = document.getElementById('ask');
+const askHead = document.getElementById('askHead');
+let imageBase64 = null, mimeType = null;
+
+fileEl.addEventListener('change', async () => {
+  const f = fileEl.files?.[0];
+  errEl.textContent = '';
+  out.hidden = true;
+  if (!f) { goEl.disabled = true; return; }
+  mimeType = f.type || 'image/jpeg';
+  const buf = await f.arrayBuffer();
+  let bytes = new Uint8Array(buf);
+  if (bytes.length > 1_400_000) {
+    const bmp = await createImageBitmap(new Blob([bytes], { type: mimeType }));
+    const scale = Math.min(1, 1400 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const dataUrl = c.toDataURL('image/jpeg', 0.85);
+    mimeType = 'image/jpeg';
+    imageBase64 = dataUrl.split(',')[1];
+    preview.src = dataUrl;
+  } else {
+    imageBase64 = btoa(String.fromCharCode(...bytes));
+    preview.src = URL.createObjectURL(f);
+  }
+  preview.hidden = false;
+  goEl.disabled = false;
+});
+
+goEl.addEventListener('click', async () => {
+  goEl.disabled = true;
+  errEl.textContent = '';
+  try {
+    const res = await fetch('/api/read', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ imageBase64, mimeType }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'could not read it');
+    summaryEl.textContent = data.summary;
+    shownEl.innerHTML = '';
+    for (const m of data.shown) {
+      const el = document.createElement('div');
+      el.className = 'card';
+      el.innerHTML = `<b></b><div class="meta"></div>`;
+      el.querySelector('b').textContent = [m.name, m.strength].filter(Boolean).join(' ');
+      el.querySelector('.meta').textContent = [m.frequency, m.duration, m.timing].filter(Boolean).join(' · ');
+      shownEl.appendChild(el);
+    }
+    askEl.innerHTML = '';
+    askHead.hidden = data.ask.length === 0;
+    for (const a of data.ask) {
+      const el = document.createElement('div');
+      el.className = 'card ask';
+      el.innerHTML = `<b></b><div class="meta"></div>`;
+      el.querySelector('b').textContent = a.name || a.seen || 'a line on the page';
+      el.querySelector('.meta').textContent = `${a.reason}${a.seen && a.seen !== a.name ? ` · looked like "${a.seen}"` : ''}`;
+      askEl.appendChild(el);
+    }
+    out.hidden = false;
+  } catch (e) {
+    errEl.textContent = String(e.message || e);
+  } finally {
+    goEl.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
